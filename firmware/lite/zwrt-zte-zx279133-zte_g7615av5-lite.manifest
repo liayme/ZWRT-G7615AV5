@@ -2,7 +2,7 @@
 6rd - 13
 apk-openssl - 3.0.5-r3
 autocore - 42
-base-files - 1964~7e5ef9ddf2
+base-files - 1~fb8a39d
 block-mount - 2026.05.23~16718b6e-r1
 busybox - 1.38.0-r2
 ca-bundle - 20260816-r2
@@ -207,7 +207,7 @@ logd - 2025.10.30~6f78fa49-r1
 luci - 26.351.13863~58445ea
 luci-app-cpufreq - 26.351.13863~58445ea
 luci-app-firewall - 26.351.13863~58445ea
-luci-app-fwupdate - 26.351.62842~7ed52d7
+luci-app-fwupdate - 26.352.06141~fb8a39d
 luci-app-package-manager - 26.351.13863~58445ea
 luci-app-ttyd - 26.351.13863~58445ea
 luci-app-usteer - 26.351.13863~58445ea
@@ -219,12 +219,12 @@ luci-base - 26.351.13863~58445ea
 luci-i18n-base-zh-cn - 26.351.13863~58445ea
 luci-i18n-cpufreq-zh-cn - 26.351.13863~58445ea
 luci-i18n-firewall-zh-cn - 26.351.13863~58445ea
-luci-i18n-fwupdate-zh-cn - 26.351.62842~7ed52d7
+luci-i18n-fwupdate-zh-cn - 26.352.06141~fb8a39d
 luci-i18n-package-manager-zh-cn - 26.351.13863~58445ea
 luci-i18n-ttyd-zh-cn - 26.351.13863~58445ea
 luci-i18n-usteer-zh-cn - 26.351.13863~58445ea
-luci-i18n-zte-pon-zh-cn - 26.352.06063~d7d24f8
-luci-i18n-zte-sqm-zh-cn - 26.351.62842~7ed52d7
+luci-i18n-zte-pon-zh-cn - 26.352.06141~fb8a39d
+luci-i18n-zte-sqm-zh-cn - 26.352.06141~fb8a39d
 luci-lib-uqr - 26.351.13863~58445ea
 luci-light - 26.351.13863~58445ea
 luci-mod-admin-full - 26.351.13863~58445ea
