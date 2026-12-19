@@ -1,4 +1,4 @@
-name: Build ZWRT G7615AV5 (Full iStore + Lite)
+name: Build ZWRT G7615AV5 (Full iStore)
 
 on:
   workflow_dispatch:
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build zte_g7615av5 (Full + Lite + Transit initramfs)
+    name: Build zte_g7615av5 (Full + Transit initramfs)
     runs-on: ubuntu-24.04
     timeout-minutes: 330
 
@@ -311,15 +311,10 @@ jobs:
           cp -v bin/targets/zte/zx279133/*g7615av5*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615av5-full-squashfs-sysupgrade.bin
           cp -v bin/targets/zte/zx279133/*g7615av5*.manifest ../release_assets/zwrt-g7615av5-full.manifest
 
-      - name: Build Stage 3 - Lite edition (FTTR slave)
-        run: |
-          cd zwrt
-          cp feeds.conf.orig feeds.conf.default
-          # Same recipe as a local build; sourcing the script only defines build_lite
-          (export BUILD_DIR="$PWD"; . ../toolkit/scripts/wsl_build_g7615av5_lite.sh; build_lite)
-          cp -v bin/targets/zte/zx279133/*g7615av5*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615av5-lite-squashfs-sysupgrade.bin
-          cp -v bin/targets/zte/zx279133/*g7615av5*.manifest ../release_assets/zwrt-g7615av5-lite.manifest
-          CCACHE_DIR="$PWD/.ccache" ccache -s || true
+      # 按定制要求：不再编译 Lite 版（从光猫）。Full 与 Lite 是同一源码树的两条独立编译线，
+      # 仅 .config 与 overlay(files-full vs files-lite) 不同；删除本步不影响 Full 镜像的任何字节，
+      # 也不影响 Full→Full 的 sysupgrade 升级路径。Stage 1 的过渡 initramfs.itb 保留（救砖用）。
+      # 若将来需要 Lite，恢复本步即可（脚本 scripts/wsl_build_g7615av5_lite.sh 仍保留在 toolkit）。
 
       # Save caches right after the build, so a later failure (release/commit) does not discard them.
       - name: Save dl/ source downloads
@@ -376,11 +371,10 @@ jobs:
           ## ZWRT for ZTE ZXHN G7615AV5 (${TAG})
 
           - **源码**：\`vhu231/ZWRT-Mod@next\`（fxfall/ZWRT 的修改版）(\`${UPSTREAM_SHA}\`: ${UPSTREAM_MSG})
-          - **构建模式**：高大全版（主光猫，**含 iStore 应用商店**，1 MiB SquashFS XZ 块压缩）+ Lite 版（从光猫）+ 阶段 1 过渡 \`initramfs.itb\`
+          - **构建模式**：高大全版（主光猫，**含 iStore 应用商店**，1 MiB SquashFS XZ 块压缩）+ 阶段 1 过渡 \`initramfs.itb\`。按定制要求，本次**不生成 Lite 版（从光猫）**。
 
           ### 资产清单
           - \`zwrt-g7615av5-full-squashfs-sysupgrade.bin\` — **高大全版**（含 Design/Argon/WinBox 多主题、IPTV、Prism、FlowProxy、Diskman、Samba4、CIFS、VSFTPD、FileTransfer、TTYD、DDNS、UPnP、WOL、usteer、CPU 调频、一键释放内存、Vlmcsd KMS、OpenVPN Server、NPU 行为审计、Lumen、USB 自动挂载与共享、ZRAM lzo-rle、br-lan 组播 raw_prerouting NOTRACK 优化、内置 \`zte-boot\` 与 BootWeb 统一 185 MiB UBI 在线 \`sysupgrade\` 支持、**iStore 应用商店 (\`luci-app-store\`)**）
-          - \`zwrt-g7615av5-lite-squashfs-sysupgrade.bin\` — **Lite 版（从光猫）**：默认是普通路由（192.168.1.1），PON 口接到 ZWRT 主光猫的 FTTR 口后自动变成 AP
           - \`bootweb-g7615av5.uImage\` / \`zx_bootweb_ctl\` / \`ZTE-BootWeb-flasher-windows.exe\` — **ZTE-BootWeb 网页版 U-Boot 免拆恢复台与 Windows 刷机工具**（安装于空闲 \`mtd6\` \`middle\`，只读保留原厂 \`kernel1\`）
           - \`zwrt-g7615av5-transit-initramfs.itb\` — 传统两阶段模式过渡内存镜像
           - \`zteOnu-v3-windows-amd64.exe\` / \`mtd_flash_aarch64\` / \`SHA256SUMS.txt\`
@@ -390,7 +384,7 @@ jobs:
             gh release upload "${TAG}" release_assets/* --clobber
           else
             gh release create "${TAG}" release_assets/* \
-              --title "ZWRT G7615AV5 ${TAG} (Full + Lite)" \
+              --title "ZWRT G7615AV5 ${TAG} (Full)" \
               --notes "${NOTES}"
           fi
 
@@ -398,16 +392,17 @@ jobs:
         if: ${{ inputs.commit_firmware != false }}
         run: |
           cd toolkit
-          rm -rf firmware/lite firmware/full
-          mkdir -p firmware/lite
+          # 只维护 Full + 过渡镜像；不再生成 firmware/lite/（按定制要求去掉 Lite 从光猫版）。
+          # 注意：这里不删除仓库里历史遗留的 firmware/lite/ 目录（那是旧 commit 的产物，
+          # 删除会产生额外 diff；publish-release-from-repo.yml 如仍引用它，见该文件说明）。
+          rm -f firmware/zwrt-zte-zx279133-zte_g7615av5-initramfs.itb \
+                firmware/zwrt-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin \
+                firmware/zwrt-zte-zx279133-zte_g7615av5.manifest
 
           cp -f ../release_assets/zwrt-g7615av5-transit-initramfs.itb firmware/zwrt-zte-zx279133-zte_g7615av5-initramfs.itb
           cp -f ../release_assets/zwrt-g7615av5-full-squashfs-sysupgrade.bin firmware/zwrt-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
           cp -f ../release_assets/zwrt-g7615av5-full.manifest firmware/zwrt-zte-zx279133-zte_g7615av5.manifest
-          (cd firmware && sha256sum zwrt-* > sha256sums)
-          cp -f ../release_assets/zwrt-g7615av5-lite-squashfs-sysupgrade.bin firmware/lite/zwrt-zte-zx279133-zte_g7615av5-lite-squashfs-sysupgrade.bin
-          cp -f ../release_assets/zwrt-g7615av5-lite.manifest firmware/lite/zwrt-zte-zx279133-zte_g7615av5-lite.manifest
-          (cd firmware/lite && sha256sum zwrt-* > sha256sums)
+          (cd firmware && sha256sum zwrt-zte-zx279133-zte_g7615av5-* > sha256sums)
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -415,7 +410,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No firmware changes to commit."
           else
-            git commit -m "chore(firmware): auto-update Full & Lite from vhu231/ZWRT-Mod@${UPSTREAM_SHA} [skip ci]"
+            git commit -m "chore(firmware): auto-update Full from vhu231/ZWRT-Mod@${UPSTREAM_SHA} [skip ci]"
             git pull --rebase origin main
             git push origin HEAD:main
           fi

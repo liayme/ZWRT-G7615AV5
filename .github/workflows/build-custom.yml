@@ -1,0 +1,332 @@
+# ============================================================================
+# G7615AV5 云端定制 workflow（apps.conf 驱动）
+# ----------------------------------------------------------------------------
+# 用法：把本文件复制到你的 fork 仓库 .github/workflows/build-custom.yml，
+#       并把 customize/ 整个目录（apps.conf + gen_config.sh）放到仓库根目录。
+#       以后每次改应用，只需在 GitHub 网页编辑 customize/apps.conf 并 commit，
+#       再 Actions -> 本 workflow -> Run workflow 即可，全程云端，不碰本机。
+#
+# 说明：本文件基于你 liayme/ZWRT-G7615AV5 已验证成功的 workflow，
+#       唯一改动是 Stage 2 的 .config 由 customize/apps.conf 生成（见该步 "Generate .config"）。
+#       其余 CVE 补丁 / netfs 修复 / WinBox / feeds / OpenVPN 升级 / BootWeb / 编译 / 发布全部保留。
+# ============================================================================
+name: Build ZWRT G7615AV5 (Custom via apps.conf)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish GitHub Release with built firmware & tools'
+        required: false
+        default: true
+        type: boolean
+      commit_firmware:
+        description: 'Also commit built firmware into repo firmware/ directory'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-zwrt-g7615av5-custom
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build zte_g7615av5 (Custom Full + Transit initramfs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+
+    steps:
+      - name: Checkout ZWRT-G7615AV5 toolkit
+        uses: actions/checkout@v4
+        with:
+          path: toolkit
+
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install ZWRT build dependencies
+        run: |
+          sudo apt-get update -y
+          PKGS=(
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential
+            bzip2 ccache clang cmake cpio curl device-tree-compiler fastjar flex gawk gettext
+            git gnutls-dev gperf haveged help2man intltool libelf-dev libglib2.0-dev
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools
+            subversion swig texinfo unzip vim wget xmlto xxd zlib1g-dev zstd file
+            gcc-multilib g++-multilib lib32gcc-s1 libc6-dev-i386
+          )
+          AVAIL=()
+          for p in "${PKGS[@]}"; do
+            if apt-cache show "$p" >/dev/null 2>&1; then
+              AVAIL+=("$p")
+            fi
+          done
+          sudo apt-get install -y "${AVAIL[@]}"
+
+      - name: Clone vhu231/ZWRT-Mod (next)
+        run: |
+          git clone --depth 1 -b next https://github.com/vhu231/ZWRT-Mod.git zwrt
+          cd zwrt
+          SHORT_SHA=$(git rev-parse --short=10 HEAD)
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          echo "UPSTREAM_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
+          echo "UPSTREAM_MSG=${COMMIT_MSG}" >> "$GITHUB_ENV"
+          echo "Cloned vhu231/ZWRT-Mod@next (${SHORT_SHA}): ${COMMIT_MSG}"
+
+      - name: Restore dl/ source downloads
+        id: cache-dl
+        uses: actions/cache/restore@v4
+        with:
+          path: zwrt/dl
+          key: zwrt-dl-g7615av5-${{ hashFiles('toolkit/customize/apps.conf') }}
+          restore-keys: |
+            zwrt-dl-g7615av5-
+
+      - name: Restore ccache compiler cache
+        id: cache-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: zwrt/.ccache
+          key: zwrt-ccache-g7615av5-${{ env.UPSTREAM_SHA }}
+          restore-keys: |
+            zwrt-ccache-g7615av5-
+
+      - name: Restore host tools & cross-toolchain
+        id: cache-toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zwrt/staging_dir/host
+            zwrt/staging_dir/hostpkg
+            zwrt/staging_dir/toolchain-*
+          key: zwrt-toolchain-g7615av5-${{ hashFiles('zwrt/tools/**', 'zwrt/toolchain/**', 'zwrt/include/toolchain-build.mk') }}
+
+      - name: Configure ccache & refresh toolchain stamps
+        run: |
+          mkdir -p zwrt/.ccache
+          CCACHE_DIR="$PWD/zwrt/.ccache" ccache -M 2G
+          CCACHE_DIR="$PWD/zwrt/.ccache" ccache -z
+          if [ "${{ steps.cache-toolchain.outputs.cache-hit }}" = "true" ]; then
+            echo "Toolchain cache hit! Refreshing stamp timestamps..."
+            find zwrt/staging_dir/host/stamp zwrt/staging_dir/toolchain-*/stamp -type f -exec touch {} + 2>/dev/null || true
+          fi
+
+      - name: Build Stage 1 - Compact Transit initramfs.itb
+        run: |
+          cd zwrt
+          rm -rf files package/luci-theme-winbox
+          cp feeds.conf.default feeds.conf.orig
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          EOF
+          make defconfig
+          make download -j"$(nproc)"
+          bash ../toolkit/scripts/apply_bootweb_support.sh .
+          if compgen -G "staging_dir/toolchain-*/bin/*-gcc" >/dev/null; then
+            (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
+          fi
+          (set +o pipefail; yes "" | make -j"$(nproc)") || make -j"$(nproc)" < /dev/null
+
+          mkdir -p ../release_assets
+          cp -v bin/targets/zte/zx279133/*g7615av5*initramfs*.itb ../release_assets/zwrt-g7615av5-transit-initramfs.itb
+
+      - name: Build Stage 2 - Custom edition (apps.conf-driven)
+        run: |
+          cd zwrt
+
+          # Apply upstream CVE package updates (busybox 1.38.0, dropbear >=2026.94, procd 2026-06-17, ppp 2.5.3, ethtool 7.1)
+          bash ../toolkit/scripts/apply_upstream_cve_updates.sh .
+
+          # Fix Linux 7.3.x kmod-fs-netfs / kmod-fs-cifs packaging if needed
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("package/kernel/linux/modules/fs.mk")
+          s = p.read_text()
+          if "+kmod-fs-netfs\nendef" not in s:
+              s = s.replace("    +kmod-dnsresolver\nendef", "    +kmod-dnsresolver \\\n    +kmod-fs-netfs\nendef")
+          s = s.replace("FILES:=$(if $(K618),,$(LINUX_DIR)/fs/netfs/netfs.ko)", "FILES:=$(LINUX_DIR)/fs/netfs/netfs.ko")
+          s = s.replace("AUTOLOAD:=$(if $(K618),,$(call AutoLoad,28,netfs))", "AUTOLOAD:=$(call AutoLoad,28,netfs)")
+          p.write_text(s)
+          PY
+
+          # Bundle luci-theme-winbox (+ ZWRT/LEDE addons) without setting it as default theme
+          rm -rf package/luci-theme-winbox
+          git clone --depth 1 https://github.com/LianZiZhou/luci-theme-winbox.git package/luci-theme-winbox
+          rm -rf package/luci-theme-winbox/.git package/luci-theme-winbox/screenshots package/luci-theme-winbox/.re
+          cat > package/luci-theme-winbox/root/etc/uci-defaults/30_luci-theme-winbox <<'WBEOF'
+          #!/bin/sh
+          if [ "$(uci -q get luci.themes.WinBox)" != "/luci-static/winbox" ]; then
+          	uci set luci.themes.WinBox=/luci-static/winbox
+          	uci commit luci
+          fi
+          exit 0
+          WBEOF
+          chmod 0755 package/luci-theme-winbox/root/etc/uci-defaults/30_luci-theme-winbox
+
+          # Stage custom rootfs overlay (files/ + files-full/: tuning, FTTR master on by default)
+          (export BUILD_DIR="$PWD"; . ../toolkit/scripts/wsl_build_common.sh; zwrt_stage_overlay files files-full)
+
+          cp feeds.conf.orig feeds.conf.default
+          cat >> feeds.conf.default <<'EOF'
+          src-git store https://github.com/linkease/istore.git;main
+          src-git third https://github.com/jjm2473/openwrt-third.git;main
+          src-git diskman https://github.com/jjm2473/luci-app-diskman.git;dev
+          src-git linkease_nas https://github.com/linkease/nas-packages.git;master
+          src-git linkease_nas_luci https://github.com/linkease/nas-packages-luci.git;main
+          src-git third_party https://github.com/linkease/istore-packages.git;main
+          EOF
+
+          ./scripts/feeds update -a
+
+          # Upgrade luci-app-openvpn-server to 3.0.1-r4 (harmless even if OpenVPN is off in apps.conf;
+          # it only refreshes the feed copy, whether it is BUILT is decided by apps.conf -> .config)
+          rm -rf /tmp/lede_luci_ovpn feeds/luci/applications/luci-app-openvpn-server
+          git clone --depth 1 --no-checkout --filter=blob:none --sparse -b openwrt-25.12 https://github.com/coolsnowwolf/luci.git /tmp/lede_luci_ovpn
+          git -C /tmp/lede_luci_ovpn sparse-checkout set applications/luci-app-openvpn-server
+          git -C /tmp/lede_luci_ovpn checkout -q
+          cp -a /tmp/lede_luci_ovpn/applications/luci-app-openvpn-server feeds/luci/applications/luci-app-openvpn-server
+          chmod -R a+rX,go-w feeds/luci/applications/luci-app-openvpn-server
+          ./scripts/feeds update -i luci
+
+          ./scripts/feeds install -a
+
+          # ---------- Generate .config from customize/apps.conf ----------
+          # apps.conf is in toolkit/customize/apps.conf; gen_config.sh resolves it relative to itself.
+          # Summary goes to stderr (visible in Actions log); .config goes to stdout.
+          bash ../toolkit/customize/gen_config.sh --print > .config
+          echo "----- generated .config ($(grep -c '^CONFIG_PACKAGE_' .config) package lines) -----"
+          grep '^CONFIG_PACKAGE_' .config
+          echo "----------------------------------------------------------------"
+
+          make defconfig
+          rm -f bin/targets/zte/zx279133/*g7615av5*squashfs* bin/targets/zte/zx279133/*g7615av5*.manifest
+          make download -j"$(nproc)"
+          bash ../toolkit/scripts/apply_bootweb_support.sh --with-userland .
+          (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
+          make -j"$(nproc)" < /dev/null
+
+          cp -v bin/targets/zte/zx279133/*g7615av5*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615av5-full-squashfs-sysupgrade.bin
+          cp -v bin/targets/zte/zx279133/*g7615av5*.manifest ../release_assets/zwrt-g7615av5-full.manifest
+
+      # 按你的要求：不再编译 Lite 版（从光猫）。Full 与 Lite 是同一源码树的两条独立编译线，
+      # 仅 .config 与 overlay(files-full vs files-lite) 不同；删除本步不影响 Full 镜像的任何字节，
+      # 也不影响 Full→Full 的 sysupgrade 升级路径。Stage 1 的过渡 initramfs.itb 保留（救砖用）。
+      # 若将来需要 Lite，恢复本步即可（脚本 scripts/wsl_build_g7615av5_lite.sh 仍保留在 toolkit）。
+
+      # Save caches right after the build, so a later failure (release/commit) does not discard them.
+      - name: Save dl/ source downloads
+        if: ${{ always() && steps.cache-dl.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: zwrt/dl
+          key: ${{ steps.cache-dl.outputs.cache-primary-key }}
+
+      - name: Save ccache compiler cache
+        if: ${{ always() && steps.cache-ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: zwrt/.ccache
+          key: ${{ steps.cache-ccache.outputs.cache-primary-key }}
+
+      - name: Save host tools & cross-toolchain
+        if: ${{ always() && steps.cache-toolchain.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            zwrt/staging_dir/host
+            zwrt/staging_dir/hostpkg
+            zwrt/staging_dir/toolchain-*
+          key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
+
+      - name: Bundle flashing tools & generate SHA256SUMS.txt
+        run: |
+          cp -v toolkit/tools/zteOnu.exe release_assets/zteOnu-v3-windows-amd64.exe
+          cp -v toolkit/tools/mtd_flash_aarch64 release_assets/mtd_flash_aarch64
+          cp -v toolkit/tools/bootweb-g7615av5.uImage release_assets/bootweb-g7615av5.uImage
+          cp -v toolkit/tools/zx_bootweb_ctl release_assets/zx_bootweb_ctl
+          cp -v "toolkit/tools/ZTE-BootWeb刷机工具.exe" release_assets/ZTE-BootWeb-flasher-windows.exe
+          cd release_assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-g7615av5-custom-${{ env.UPSTREAM_SHA }}
+          path: release_assets/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="v$(date -u +%Y.%m.%d)-custom-${UPSTREAM_SHA}"
+          NOTES=$(cat <<EOF
+          ## ZWRT for ZTE ZXHN G7615AV5 (${TAG})
+
+          - **源码**：\`vhu231/ZWRT-Mod@next\` (\`${UPSTREAM_SHA}\`: ${UPSTREAM_MSG})
+          - **构建模式**：高大全版（主光猫，应用由 \`customize/apps.conf\` 勾选生成，1 MiB SquashFS XZ）+ 过渡 \`initramfs.itb\`。按定制要求，本次**不生成 Lite 版（从光猫）**。
+
+          ### 资产清单
+          - \`zwrt-g7615av5-full-squashfs-sysupgrade.bin\` — **高大全定制版**（内置应用见本次 workflow 日志的 generated .config 清单）
+          - \`bootweb-g7615av5.uImage\` / \`zx_bootweb_ctl\` / \`ZTE-BootWeb-flasher-windows.exe\` — BootWeb 恢复台与刷机工具
+          - \`zwrt-g7615av5-transit-initramfs.itb\` — 传统两阶段过渡内存镜像
+          - \`zteOnu-v3-windows-amd64.exe\` / \`mtd_flash_aarch64\` / \`SHA256SUMS.txt\`
+          EOF
+          )
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release_assets/* --clobber
+          else
+            gh release create "${TAG}" release_assets/* \
+              --title "ZWRT G7615AV5 ${TAG} (Custom Full)" \
+              --notes "${NOTES}"
+          fi
+
+      - name: Commit updated firmware into repo firmware/ directory
+        if: ${{ inputs.commit_firmware != false }}
+        run: |
+          cd toolkit
+          # 只维护 Full + 过渡镜像；不再生成 firmware/lite/（按定制要求去掉 Lite 从光猫版）。
+          # 注意：这里不删除仓库里历史遗留的 firmware/lite/ 目录（那是旧 commit 的产物，
+          # 删除会产生额外 diff；publish-release-from-repo.yml 如仍引用它，见该文件说明）。
+          rm -f firmware/zwrt-zte-zx279133-zte_g7615av5-initramfs.itb \
+                firmware/zwrt-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin \
+                firmware/zwrt-zte-zx279133-zte_g7615av5.manifest
+
+          cp -f ../release_assets/zwrt-g7615av5-transit-initramfs.itb firmware/zwrt-zte-zx279133-zte_g7615av5-initramfs.itb
+          cp -f ../release_assets/zwrt-g7615av5-full-squashfs-sysupgrade.bin firmware/zwrt-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
+          cp -f ../release_assets/zwrt-g7615av5-full.manifest firmware/zwrt-zte-zx279133-zte_g7615av5.manifest
+          (cd firmware && sha256sum zwrt-zte-zx279133-zte_g7615av5-* > sha256sums)
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A firmware/
+          if git diff --cached --quiet; then
+            echo "No firmware changes to commit."
+          else
+            git commit -m "chore(firmware): custom Full build from apps.conf @ ${UPSTREAM_SHA} [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
