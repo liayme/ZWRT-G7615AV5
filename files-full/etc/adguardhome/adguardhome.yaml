@@ -1,0 +1,29 @@
+# /etc/adguardhome/adguardhome.yaml —— 修正版（与 UCI config_file 路径一致）
+# 只保留能可靠生效的 dns 段；字段名以 AGH 当前版 YAML schema 为准。
+# 注意（你方案里最容易翻车的一处）：
+#   use_private_ptr_resolvers / local_ptr_upstreams 指向 127.0.0.1:53 会形成
+#   AGH -> dnsmasq(53) -> AGH(5353) 的 PTR 回环（dnsmasq 的上游就是 AGH）。
+#   反向解析应交给 dnsmasq（它自己有 DHCP 租约），AGH 不要再回指 dnsmasq。
+#   所以这里【去掉】local_ptr_upstreams，让 PTR 由 dnsmasq 处理、非本地 PTR 由 AGH 走 SmartDNS 上游。
+dns:
+  bind_hosts:
+    - 0.0.0.0
+  port: 5353
+  upstream_dns:
+    - 127.0.0.1:6053          # 上游指向 SmartDNS
+  bootstrap_dns:
+    - 223.5.5.5
+    - 119.29.29.29
+  upstream_mode: load_balance
+  upstream_timeout: 10s
+  cache_size: 0                # 缓存交给 SmartDNS，AGH 不重复缓存
+  cache_optimistic: false
+  enable_dnssec: false
+  edns_client_subnet:
+    enabled: false
+  aaaa_disabled: false
+  # 不要配 use_private_ptr_resolvers / local_ptr_upstreams 指向 dnsmasq，避免回环
+
+web_api:
+  host: 0.0.0.0
+  http_port: 3000              # AGH 管理面板端口

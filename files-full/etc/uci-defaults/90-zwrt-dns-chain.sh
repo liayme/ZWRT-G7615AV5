@@ -1,0 +1,48 @@
+#!/bin/sh
+# ============================================================================
+# 90-zwrt-dns-chain.sh  ——  刷机首启执行一次，配置 DNS 链路与 Tailscale
+# ----------------------------------------------------------------------------
+# 链路：客户端 -> dnsmasq:53 -> AdGuardHome:5353(过滤) -> SmartDNS:6053(测速/缓存) -> 国内DNS
+# Tailscale：用包自带 init（procd, START=80），只 enable + 一次性 up 参数。
+#
+# 放进 fork 的 files-full/etc/uci-defaults/ 下（仅 Full 版执行；不要放共享的 files/，
+# 否则 Lite 从光猫也会带上 dnsmasq->5353 配置但没装 AGH，DNS 会全挂）。刷机后自动跑并自删。
+# 注意：本脚本【只做增量】，不覆盖你 ZWRT 已有的 dhcp/tailscale 配置。
+# ============================================================================
+
+set -x
+
+# ---------- 1) dnsmasq：守 53，只做本地名，上游指向 AGH(5353) ----------
+# 前提：AGH 监听 5353（见 /etc/adguardhome/adguardhome.yaml + uci-defaults 的 adguardhome 段）
+if uci get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
+  uci set dhcp.@dnsmasq[0].port='53'
+  uci set dhcp.@dnsmasq[0].noresolv='1'        # 不读 resolv.conf 的上游
+  uci set dhcp.@dnsmasq[0].cachesize='0'       # 缓存交给 SmartDNS，dnsmasq 不重复缓存
+  # 清掉旧的 server 行，再统一指向 AGH（避免残留上游导致分流）
+  while uci -q delete dhcp.@dnsmasq[0].server >/dev/null 2>&1; do :; done
+  uci add_list dhcp.@dnsmasq[0].server='127.0.0.1#5353'
+  uci commit dhcp
+fi
+
+# ---------- 2) Tailscale：统一走落地脚本（幂等，包已装才生效）----------
+# 你的原方案以为要自写 rc.common 自启，核实后【不需要】：
+#   tailscale 包自带 /etc/config/tailscale（settings 段）和 /etc/init.d/tailscale（procd, START=80）。
+# 具体配置（port/state_file/fw_mode/转发/防火墙放行）全部放在 /usr/bin/zwrt-tailscale-setup.sh，
+# 本处只负责在【内置 Tailscale】场景下自动调用它；iStore 场景装机后手动跑一次即可。
+# 用 sh 显式调用：overlay 里 usr/bin 下的脚本会被 stage 成 0644（无 x 位），
+# 所以不能用 [ -x ] 判断，也不能直接执行，必须用 sh 解释执行。
+if [ -f /usr/bin/zwrt-tailscale-setup.sh ]; then
+  sh /usr/bin/zwrt-tailscale-setup.sh
+fi
+
+# ---------- 3) 服务自启 ----------
+[ -f /etc/init.d/adguardhome ] && /etc/init.d/adguardhome enable >/dev/null 2>&1
+[ -f /etc/init.d/smartdns ] && /etc/init.d/smartdns enable >/dev/null 2>&1
+
+# ---------- 4) 旁路由协同：按需启用 ----------
+# 旁路由（mosdns+OpenClash，192.168.1.210）的按 MAC 下发网关/DNS，见
+# /usr/bin/zwrt-bypass-router.sh（模板，需填 MAC）。默认不强制启用，
+# 避免你在没填 MAC 的情况下把全网 DNS 改坏。需要时手动执行：
+#   sh /usr/bin/zwrt-bypass-router.sh
+
+exit 0

@@ -1,0 +1,43 @@
+# /etc/config/smartdns —— 修正版
+# 字段名以 pymumu/smartdns package/openwrt/files/etc/init.d/smartdns 的 config_get 为准。
+# 修正：真实字段是 port（不是 local_port）；双栈优选是 dualstack_ip_selection（不是 double_check_ip）。
+# 注意：auto_set_dnsmasq=0 让 SmartDNS 不去改 dnsmasq（我们自管 dnsmasq->AGH->SmartDNS 链路）。
+
+config smartdns
+	option enabled '1'
+	option port '6053'                # SmartDNS 监听 6053，不抢 53
+	option auto_set_dnsmasq '0'       # 关键：不让 SmartDNS 自动改 dnsmasq
+	option tcp_server '0'
+	option ipv6_server '1'
+	option bind_device '0'
+	option prefetch_domain '1'        # 域名预加载
+	option serve_expired '1'          # 缓存过期服务（治"转圈"关键）
+	option cache_size '30000'
+	option rr_ttl_min '300'
+	option rr_ttl_max '86400'
+	option resolve_local_hostnames '0'
+	option response_mode 'first-ping' # 默认即可；fastest-ip / fastest-response 亦可
+	# 双栈 IP 优选：新版 smartdns 把它移到 domain-rule 级。要开请在 LuCI 的
+	# 域名规则里勾，或加 domain-rule 段；主段 dualstack_ip_selection 只接受 no，不建议硬写。
+
+# ---- 上游：国内组（明文 UDP 优先）----
+config server 'cn1'
+	option enabled '1'
+	option name 'ali'
+	option ip '223.5.5.5'
+	option port '53'
+	option type 'udp'
+
+config server 'cn2'
+	option enabled '1'
+	option name 'tencent'
+	option ip '119.29.29.29'
+	option port '53'
+	option type 'udp'
+
+config server 'cn3'
+	option enabled '1'
+	option name '114'
+	option ip '114.114.114.114'
+	option port '53'
+	option type 'udp'

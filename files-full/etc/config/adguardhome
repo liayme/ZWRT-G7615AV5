@@ -1,0 +1,13 @@
+# /etc/config/adguardhome
+# 注意：fxfall feed 的 luci-app-adguardhome 是【重写后的新版】，UCI schema 与旧版不同。
+# 它只管理 AdGuardHome 进程（enabled / config_file / work_dir / user / group / jail_mount / gc / maxprocs / memlimit）。
+# 它【没有】旧版的 dns_mode / web_port / adh_port / config_path / redirect 等字段——
+# DNS 监听端口和上游完全由 AdGuardHome.yaml 决定，dnsmasq 集成要自己在 dhcp 里改 server。
+# 所以这里只用真实存在的字段；不要写 dns_mode='dnsmasq-upstream' 之类，写了会被忽略。
+
+config adguardhome
+	option enabled '1'
+	option config_file '/etc/adguardhome/adguardhome.yaml'
+	option work_dir '/var/lib/adguardhome'
+	option user 'adguardhome'
+	option group 'adguardhome'
