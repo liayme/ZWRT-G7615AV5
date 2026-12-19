@@ -36,8 +36,18 @@ if [ -f /usr/bin/zwrt-tailscale-setup.sh ]; then
 fi
 
 # ---------- 3) 服务自启 ----------
-[ -f /etc/init.d/adguardhome ] && /etc/init.d/adguardhome enable >/dev/null 2>&1
-[ -f /etc/init.d/smartdns ] && /etc/init.d/smartdns enable >/dev/null 2>&1
+# 关键：AGH 的 init 脚本在 boot() 阶段【故意不启动】（ADGUARDHOME_BOOT=1 时 start_service 直接 return），
+# 靠 interface.*.up 的 raw trigger 延迟 5s 再 restart。刷机首启时 uci-defaults 与该事件常错开，
+# trigger 等不到 up 事件 -> 出现 "UCI enabled=1、界面 Not running" 的状态。
+# 所以这里必须【显式 restart 一次】把它拉起来；smartdns 同理一并 restart，确保 6053 就绪。
+[ -f /etc/init.d/adguardhome ] && {
+  /etc/init.d/adguardhome enable >/dev/null 2>&1
+  /etc/init.d/adguardhome restart >/dev/null 2>&1
+}
+[ -f /etc/init.d/smartdns ] && {
+  /etc/init.d/smartdns enable >/dev/null 2>&1
+  /etc/init.d/smartdns restart >/dev/null 2>&1
+}
 
 # ---------- 4) 旁路由协同：按需启用 ----------
 # 旁路由（mosdns+OpenClash，192.168.1.210）的按 MAC 下发网关/DNS，见
