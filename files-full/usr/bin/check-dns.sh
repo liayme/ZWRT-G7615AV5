@@ -26,12 +26,20 @@ LISTEN_UDP=$(ss -lun 2>/dev/null || netstat -lun 2>/dev/null)
 echo "---- [1] 端口监听 ----"
 echo "$LISTEN_UDP" | grep -qE ':(53)\s' && ok "dnsmasq 监听 udp/53" || bad "dnsmasq 未监听 udp/53"
 echo "$LISTEN_TCP" | grep -qE ':(53)\s' && ok "dnsmasq 监听 tcp/53" || warn "dnsmasq 未监听 tcp/53（TCP 可不开，仅提示）"
-echo "$LISTEN_UDP" | grep -qE ':(5353)\s' && ok "AdGuardHome 监听 udp/5353" || bad "AdGuardHome 未监听 udp/5353"
+# 注意：udp/5353 也是 mDNS(avahi) 端口，不能只看端口就认定是 AGH，需核对进程名
+if ss -lunp 2>/dev/null | grep ':5353 ' | grep -q 'AdGuardHome'; then
+  ok "AdGuardHome 监听 udp/5353"
+elif echo "$LISTEN_UDP" | grep -qE ':(5353)\s'; then
+  warn "udp/5353 有监听但不属于 AdGuardHome（可能是 avahi mDNS，用 ss -lunp 核实）"
+else
+  bad "AdGuardHome 未监听 udp/5353"
+fi
 echo "$LISTEN_UDP" | grep -qE ':(6053)\s' && ok "SmartDNS 监听 udp/6053" || bad "SmartDNS 未监听 udp/6053"
 
 # ---------- 1) 进程 ----------
 echo "---- [2] 进程 ----"
-for p in dnsmasq adguardhome smartdns; do
+for p in dnsmasq AdGuardHome smartdns; do
+  # AGH 二进制进程名是 AdGuardHome（大写），pgrep -x 区分大小写，不能用小写 adguardhome 匹配
   pgrep -x "$p" >/dev/null 2>&1 && ok "进程 $p 运行中" || bad "进程 $p 未运行"
 done
 
@@ -48,12 +56,16 @@ SDP=$(uci get smartdns.@smartdns[0].port 2>/dev/null)
 [ "$SDP" = "6053" ] && ok "smartdns port=6053" || bad "smartdns port='$SDP'（应为 6053）"
 SDA=$(uci get smartdns.@smartdns[0].auto_set_dnsmasq 2>/dev/null)
 [ "$SDA" = "0" ] && ok "smartdns auto_set_dnsmasq=0" || warn "smartdns auto_set_dnsmasq='$SDA'（建议 0，否则它可能改 dnsmasq）"
+# AGH 1.0.0-r1 的 init 脚本按具名段 adguardhome.config 校验 enabled
+AGH_EN=$(uci -q get adguardhome.config.enabled)
+[ "$AGH_EN" = "1" ] && ok "UCI 具名段 adguardhome.config.enabled=1" || bad "UCI 缺少 adguardhome.config.enabled=1（init 脚本将拒绝启动 AGH，需把段名改成 config）"
 # AGH YAML 上游必须指向 SmartDNS 6053
-AGH_CONF=$(uci get adguardhome.@adguardhome[0].config_file 2>/dev/null)
+AGH_CONF=$(uci get adguardhome.config.config_file 2>/dev/null)
 [ -n "$AGH_CONF" ] || AGH_CONF=/etc/adguardhome/adguardhome.yaml
 if [ -f "$AGH_CONF" ]; then
   grep -q '127.0.0.1:6053' "$AGH_CONF" && ok "AdGuardHome 上游=127.0.0.1:6053" || bad "AdGuardHome.yaml 上游未指向 127.0.0.1:6053"
-  grep -qE 'use_private_ptr_resolvers|local_ptr_upstreams' "$AGH_CONF" && warn "AdGuardHome.yaml 仍含 private_ptr 配置（有 PTR 回环风险，建议删）" || ok "AdGuardHome.yaml 无 private_ptr 回环配置"
+  # 只匹配非注释行，避免说明性注释误报 PTR 回环风险
+  grep -qE '^[[:space:]]*(use_private_ptr_resolvers|local_ptr_upstreams)' "$AGH_CONF" && warn "AdGuardHome.yaml 仍含 private_ptr 配置（有 PTR 回环风险，建议删）" || ok "AdGuardHome.yaml 无 private_ptr 回环配置"
 else
   bad "找不到 AdGuardHome.yaml（$AGH_CONF）"
 fi

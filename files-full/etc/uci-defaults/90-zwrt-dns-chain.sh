@@ -36,17 +36,38 @@ if [ -f /usr/bin/zwrt-tailscale-setup.sh ]; then
 fi
 
 # ---------- 3) 服务自启 ----------
+# 释放 5353：avahi-daemon 默认监听 0.0.0.0:5353（mDNS），与 AGH 的 dns.port=5353 冲突，
+# 会导致 AGH 绑定失败、procd 反复 respawn（status 显示 running 但无进程）。
+# 光猫不需要 mDNS，直接停并禁用；若以后需要 mDNS，改 AGH 端口为 1053 并同步 dnsmasq server。
+if [ -f /etc/init.d/avahi-daemon ]; then
+  /etc/init.d/avahi-daemon stop >/dev/null 2>&1
+  /etc/init.d/avahi-daemon disable >/dev/null 2>&1
+fi
 # 关键：AGH 的 init 脚本在 boot() 阶段【故意不启动】（ADGUARDHOME_BOOT=1 时 start_service 直接 return），
 # 靠 interface.*.up 的 raw trigger 延迟 5s 再 restart。刷机首启时 uci-defaults 与该事件常错开，
 # trigger 等不到 up 事件 -> 出现 "UCI enabled=1、界面 Not running" 的状态。
 # 所以这里必须【显式 restart 一次】把它拉起来；smartdns 同理一并 restart，确保 6053 就绪。
-[ -f /etc/init.d/adguardhome ] && {
-  /etc/init.d/adguardhome enable >/dev/null 2>&1
-  /etc/init.d/adguardhome restart >/dev/null 2>&1
-}
+# 另外 AGH 1.0.0-r1 的 init 用 uci_validate_section 'adguardhome' 'adguardhome' 'config' 校验，
+# 段名必须是 'config'（匿名段会导致 enabled 取默认 0 而拒绝启动），这里做一次兜底迁移。
+if [ -f /etc/init.d/adguardhome ]; then
+  [ "$(uci -q get adguardhome.config.enabled)" = "1" ] || {
+    uci -q delete adguardhome.@adguardhome[0]
+    uci set adguardhome.config='adguardhome'
+    uci set adguardhome.config.enabled='1'
+    uci set adguardhome.config.config_file='/etc/adguardhome/adguardhome.yaml'
+    uci set adguardhome.config.work_dir='/var/lib/adguardhome'
+    uci set adguardhome.config.user='adguardhome'
+    uci set adguardhome.config.group='adguardhome'
+    uci commit adguardhome
+  }
+  # 不吞掉错误输出，便于 logread 定位启动失败原因
+  /etc/init.d/adguardhome enable
+  /etc/init.d/adguardhome restart
+  /etc/init.d/adguardhome running || echo "90-zwrt-dns-chain: adguardhome failed to start" >&2
+fi
 [ -f /etc/init.d/smartdns ] && {
-  /etc/init.d/smartdns enable >/dev/null 2>&1
-  /etc/init.d/smartdns restart >/dev/null 2>&1
+  /etc/init.d/smartdns enable
+  /etc/init.d/smartdns restart
 }
 
 # ---------- 4) 旁路由协同：按需启用 ----------
