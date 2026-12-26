@@ -1,0 +1,18 @@
+#!/bin/sh
+# Full edition: move FTTR slave management VLAN from 4000 to 4090.
+# This line uses VLAN 4000 for IPTV multicast (zte_iptv.main.mcast_vlan=4000);
+# keeping FTTR management on 4090 avoids the overlap while retaining the
+# slave-ONT management capability. It can still be disabled later in SSH/LuCI.
+# Applied once on first boot / factory reset; manual changes survive sysupgrade.
+
+[ -f /etc/config/zte_fttr ] || exit 0
+[ "$(uci -q get zte_fttr.mgmt.vid_initialized)" = 1 ] && exit 0
+
+uci -q batch <<-'EOI'
+	set zte_fttr.mgmt='mgmt'
+	set zte_fttr.mgmt.vid='4090'
+	set zte_fttr.mgmt.vid_initialized='1'
+	commit zte_fttr
+EOI
+
+exit 0
