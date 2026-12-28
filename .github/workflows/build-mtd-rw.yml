@@ -58,13 +58,16 @@ jobs:
           done
           sudo apt-get install -y "${AVAIL[@]}"
 
-      - name: Clone vhu231/ZWRT-Mod (next)
+      - name: Clone vhu231/ZWRT-Mod at pinned 7.3.10 kernel commit
         run: |
-          git clone --depth 1 -b next https://github.com/vhu231/ZWRT-Mod.git zwrt
+          # 12-26 firmware was built from ff2945ad1b (kernel 7.3.10 == device uname -r).
+          # Current next HEAD moved to 7.3.11, so its .ko cannot be insmod'ed on the device.
+          git clone --filter=blob:none --no-checkout https://github.com/vhu231/ZWRT-Mod.git zwrt
           cd zwrt
+          git checkout -q ff2945ad1ba175188ba7891f09dd1f7f0cdf7e9c
           SHORT_SHA=$(git rev-parse --short=10 HEAD)
           echo "UPSTREAM_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
-          echo "Cloned vhu231/ZWRT-Mod@next (${SHORT_SHA})"
+          echo "Pinned vhu231/ZWRT-Mod (${SHORT_SHA}) / kernel 7.3.10"
 
       - name: Restore dl/ source downloads
         id: cache-dl
@@ -121,9 +124,13 @@ jobs:
           LINUX_DIR="$(find build_dir -maxdepth 4 -type d -path '*/linux-zte_zx279133/linux-*' -print -quit)"
           [ -n "$LINUX_DIR" ] && [ -f "$LINUX_DIR/Module.symvers" ] \
             || { echo "ERROR: kernel build dir / Module.symvers missing"; find build_dir -maxdepth 4 -name Module.symvers; exit 1; }
+          case "$LINUX_DIR" in
+            *linux-7.3.10) ;;
+            *) echo "ERROR: kernel version mismatch ($LINUX_DIR), expected linux-7.3.10"; exit 1 ;;
+          esac
           GCC="$(find staging_dir -path '*/bin/aarch64-openwrt-linux-musl-gcc' -print -quit)"
           [ -n "$GCC" ] || { echo 'ERROR: aarch64 cross-gcc not found in staging_dir'; exit 1; }
-          TARGET_CROSS="${GCC%-gcc}"
+          TARGET_CROSS="$(cd "$(dirname "$GCC")" && pwd)/$(basename "${GCC%-gcc}")-"
           MTD_RW_C="$(find feeds -name 'mtd-rw.c' -print -quit)"
           if [ -z "$MTD_RW_C" ]; then
             curl -fsSL 'https://raw.githubusercontent.com/jclehner/mtd-rw/e87767395a6d27380196702f5f7bf98e92774f3f/mtd-rw.c' -o /tmp/mtd-rw.c
