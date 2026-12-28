@@ -126,6 +126,7 @@ EOF
   # ZWRT 平台核心能力：始终保留，FTTR / NPU / PON 都靠它们
   cat <<'EOF'
 # ---- ZWRT 平台核心（始终保留）----
+CONFIG_PACKAGE_kmod-mtd-rw=y
 CONFIG_PACKAGE_luci-app-zte-iptv=y
 CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
 CONFIG_PACKAGE_luci-app-prism=y
