@@ -1,0 +1,60 @@
+name: Diagnose apk host build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout toolkit
+        uses: actions/checkout@v4
+        with:
+          path: toolkit
+      - name: Install deps
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y build-essential ccache clang cmake cpio curl file gawk gettext git libelf-dev libssl-dev libtool meson ninja-build pkgconf python3 python3-dev python3-ply python3-setuptools rsync squashfs-tools unzip wget xxd zlib1g-dev zstd
+      - name: Clone upstream next
+        run: |
+          git clone --depth 1 -b next https://github.com/vhu231/ZWRT-Mod.git zwrt
+          echo "UPSTREAM_SHA=$(git -C zwrt rev-parse --short=10 HEAD)" >> "$GITHUB_ENV"
+      - name: Restore caches
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zwrt/dl
+            zwrt/.ccache
+            zwrt/staging_dir/host
+            zwrt/staging_dir/hostpkg
+            zwrt/staging_dir/toolchain-*
+          key: zwrt-dl-g7615av5-${{ hashFiles('toolkit/customize/apps.conf') }}
+          restore-keys: |
+            zwrt-dl-g7615av5-
+      - name: Restore toolchain specifically
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zwrt/staging_dir/host
+            zwrt/staging_dir/hostpkg
+            zwrt/staging_dir/toolchain-*
+          key: zwrt-toolchain-g7615av5-${{ hashFiles('zwrt/tools/**', 'zwrt/toolchain/**', 'zwrt/include/toolchain-build.mk') }}
+      - name: Build apk host verbose
+        run: |
+          cd zwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          EOF
+          make defconfig
+          make -j"$(nproc)" tools/install
+          make -j1 V=s package/system/apk/host-compile 2>&1 | tee /tmp/apk-host.log || { echo '=== APK HOST ERROR TAIL ==='; tail -120 /tmp/apk-host.log; exit 1; }
