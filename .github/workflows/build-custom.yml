@@ -213,7 +213,7 @@ jobs:
           # ---------- Generate .config from customize/apps.conf ----------
           # apps.conf is in toolkit/customize/apps.conf; gen_config.sh resolves it relative to itself.
           # Summary goes to stderr (visible in Actions log); .config goes to stdout.
-          bash ../toolkit/customize/gen_config.sh --print > .config
+          /usr/bin/bash ../toolkit/customize/gen_config.sh --print > .config
           echo "----- generated .config ($(grep -c '^CONFIG_PACKAGE_' .config) package lines) -----"
           grep '^CONFIG_PACKAGE_' .config
           echo "----------------------------------------------------------------"

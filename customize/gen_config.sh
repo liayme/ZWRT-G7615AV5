@@ -10,7 +10,7 @@
 # 上游链路：vhu231/ZWRT-G7615AV5 -> vhu231/ZWRT-Mod@next（ ImmortalWrt 25.12 / Linux 7.3.9）
 # 勾选清单：apps.conf（本目录）
 # ============================================================================
-set -euo pipefail
+set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPS_CONF="${APPS_CONF:-$SCRIPT_DIR/apps.conf}"
