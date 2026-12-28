@@ -9,7 +9,7 @@
 # 说明：本文件基于你 liayme/ZWRT-G7615AV5 已验证成功的 workflow，
 #       唯一改动是 Stage 2 的 .config 由 customize/apps.conf 生成（见该步 "Generate .config"）。
 #       其余 CVE 补丁 / netfs 修复 / WinBox / feeds / OpenVPN 升级 / 编译 / 发布全部保留。
-#       按定制要求：不应用 BootWeb 补丁、不打包 BootWeb 工具；使用 opkg，剔除上游 apk 3.0.10。
+#       按定制要求：不应用 BootWeb 补丁、不打包 BootWeb 工具；apk 锁定 3.0.5（剔除上游 7.3.11 批次新增的 apk 3.0.10）。
 # ============================================================================
 name: Build ZWRT G7615AV5 (Custom via apps.conf)
 
@@ -84,6 +84,8 @@ jobs:
           echo "UPSTREAM_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "UPSTREAM_MSG=${COMMIT_MSG}" >> "$GITHUB_ENV"
           echo "Cloned vhu231/ZWRT-Mod@next (${SHORT_SHA}): ${COMMIT_MSG}"
+          cd ..
+          bash toolkit/scripts/pin_apk_305.sh
 
       - name: Restore dl/ source downloads
         id: cache-dl
@@ -138,7 +140,6 @@ jobs:
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
-          # CONFIG_USE_APK is not set
           EOF
           make defconfig
           make download -j"$(nproc)"
