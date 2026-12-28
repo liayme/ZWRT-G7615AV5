@@ -103,12 +103,11 @@ jobs:
             find zwrt/staging_dir/host/stamp zwrt/staging_dir/toolchain-*/stamp -type f -exec touch {} + 2>/dev/null || true
           fi
 
-      - name: Prepare kernel tree and compile ONLY kmod-mtd-rw
+      - name: Prepare kernel tree and compile ONLY mtd-rw.ko (out-of-tree, no apk host tool)
         run: |
           set -e
           cd zwrt
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
+          ./scripts/feeds update packages
           cat > .config <<'EOF'
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
@@ -118,35 +117,38 @@ jobs:
           CONFIG_PACKAGE_kmod-mtd-rw=y
           EOF
           make defconfig
-          grep -E '^CONFIG_PACKAGE_kmod-mtd-rw=' .config || { echo 'kmod-mtd-rw not enabled in .config'; exit 1; }
-          make download -j"$(nproc)" || true
           (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
-          PKG_DIR="$(find package -type l -path '*/mtd-rw' | head -n1)"
-          if [ -z "$PKG_DIR" ]; then
-            echo 'ERROR: mtd-rw feed symlink not found';
-            find package -iname '*mtd-rw*';
-            exit 1;
+          LINUX_DIR="$(find build_dir -maxdepth 4 -type d -path '*/linux-zte_zx279133/linux-*' -print -quit)"
+          [ -n "$LINUX_DIR" ] && [ -f "$LINUX_DIR/Module.symvers" ] \
+            || { echo "ERROR: kernel build dir / Module.symvers missing"; find build_dir -maxdepth 4 -name Module.symvers; exit 1; }
+          GCC="$(find staging_dir -path '*/bin/aarch64-openwrt-linux-musl-gcc' -print -quit)"
+          [ -n "$GCC" ] || { echo 'ERROR: aarch64 cross-gcc not found in staging_dir'; exit 1; }
+          TARGET_CROSS="${GCC%-gcc}"
+          MTD_RW_C="$(find feeds -name 'mtd-rw.c' -print -quit)"
+          if [ -z "$MTD_RW_C" ]; then
+            curl -fsSL 'https://raw.githubusercontent.com/jclehner/mtd-rw/e87767395a6d27380196702f5f7bf98e92774f3f/mtd-rw.c' -o /tmp/mtd-rw.c
+            MTD_RW_C=/tmp/mtd-rw.c
           fi
-          echo "Building only: make ${PKG_DIR}/compile"
-          make "${PKG_DIR}/compile" -j"$(nproc)" < /dev/null
+          echo "LINUX_DIR=${LINUX_DIR}"
+          echo "TARGET_CROSS=${TARGET_CROSS}"
+          echo "MTD_RW_C=${MTD_RW_C}"
+          mkdir -p "$GITHUB_WORKSPACE/out/mtd-rw-src"
+          cp -v "$MTD_RW_C" "$GITHUB_WORKSPACE/out/mtd-rw-src/mtd-rw.c"
+          printf 'obj-m += mtd-rw.o\n' > "$GITHUB_WORKSPACE/out/mtd-rw-src/Makefile"
+          make -C "$LINUX_DIR" ARCH=arm64 CROSS_COMPILE="$TARGET_CROSS" \
+               M="$GITHUB_WORKSPACE/out/mtd-rw-src" modules
+          KO="$GITHUB_WORKSPACE/out/mtd-rw-src/mtd-rw.ko"
+          [ -f "$KO" ] || { echo 'ERROR: mtd-rw.ko not produced'; exit 1; }
+          cp -v "$KO" "$GITHUB_WORKSPACE/out/mtd-rw.ko"
 
       - name: Collect and verify mtd-rw.ko
         run: |
           set -e
-          mkdir -p ../out
-          KO="$(find zwrt/build_dir -name 'mtd-rw.ko' -print -quit)"
-          if [ -z "$KO" ]; then
-            IPK="$(find zwrt/bin/targets/zte/zx279133/packages -name 'kmod-mtd-rw_*.ipk' -print -quit)"
-            [ -n "$IPK" ] || { echo 'ERROR: mtd-rw.ko and ipk both missing'; exit 1; }
-            mkdir -p /tmp/ipkx && cd /tmp/ipkx
-            ar x "$GITHUB_WORKSPACE/$IPK" data.tar.gz
-            tar -xzf data.tar.gz
-            KO="$(find /tmp/ipkx -name 'mtd-rw.ko' -print -quit)"
-          fi
-          [ -n "$KO" ] || { echo 'ERROR: cannot extract mtd-rw.ko'; exit 1; }
-          cp -v "$KO" ../out/mtd-rw.ko
-          sha256sum ../out/mtd-rw.ko
-          strings ../out/mtd-rw.ko | grep -F '7.3.10 SMP preempt mod_unload aarch64' \
+          KO="$GITHUB_WORKSPACE/out/mtd-rw.ko"
+          [ -f "$KO" ] || { echo 'ERROR: mtd-rw.ko missing'; exit 1; }
+          ls -lh "$KO"
+          sha256sum "$KO"
+          strings "$KO" | grep -F '7.3.10 SMP preempt mod_unload aarch64' \
             || { echo 'ERROR: vermagic mismatch with device kernel'; exit 1; }
           echo 'VERMAGIC_OK: 7.3.10 SMP preempt mod_unload aarch64'
 
