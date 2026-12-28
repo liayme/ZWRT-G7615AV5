@@ -1,0 +1,158 @@
+name: Build kmod-mtd-rw only (G7615AV5)
+
+# Only compiles the kmod-mtd-rw kernel module against the exact ZWRT G7615AV5
+# 7.3.10 kernel (vermagic: 7.3.10 SMP preempt mod_unload aarch64).
+# Does NOT build the full firmware image or touch any device.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-mtd-rw.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-mtd-rw-g7615av5
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile mtd-rw.ko for zte_g7615av5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout toolkit
+        uses: actions/checkout@v4
+        with:
+          path: toolkit
+
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install ZWRT build dependencies
+        run: |
+          sudo apt-get update -y
+          PKGS=(
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential
+            bzip2 ccache clang cmake cpio curl device-tree-compiler fastjar flex gawk gettext
+            git gnutls-dev gperf haveged help2man intltool libelf-dev libglib2.0-dev
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools
+            subversion swig texinfo unzip vim wget xmlto xxd zlib1g-dev zstd file
+            gcc-multilib g++-multilib lib32gcc-s1 libc6-dev-i386
+          )
+          AVAIL=()
+          for p in "${PKGS[@]}"; do
+            if apt-cache show "$p" >/dev/null 2>&1; then
+              AVAIL+=("$p")
+            fi
+          done
+          sudo apt-get install -y "${AVAIL[@]}"
+
+      - name: Clone vhu231/ZWRT-Mod (next)
+        run: |
+          git clone --depth 1 -b next https://github.com/vhu231/ZWRT-Mod.git zwrt
+          cd zwrt
+          SHORT_SHA=$(git rev-parse --short=10 HEAD)
+          echo "UPSTREAM_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
+          echo "Cloned vhu231/ZWRT-Mod@next (${SHORT_SHA})"
+
+      - name: Restore dl/ source downloads
+        id: cache-dl
+        uses: actions/cache/restore@v4
+        with:
+          path: zwrt/dl
+          key: zwrt-dl-g7615av5-${{ hashFiles('toolkit/customize/apps.conf') }}
+          restore-keys: |
+            zwrt-dl-g7615av5-
+
+      - name: Restore ccache compiler cache
+        id: cache-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: zwrt/.ccache
+          key: zwrt-ccache-g7615av5-${{ env.UPSTREAM_SHA }}
+          restore-keys: |
+            zwrt-ccache-g7615av5-
+
+      - name: Restore host tools & cross-toolchain
+        id: cache-toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            zwrt/staging_dir/host
+            zwrt/staging_dir/hostpkg
+            zwrt/staging_dir/toolchain-*
+          key: zwrt-toolchain-g7615av5-${{ hashFiles('zwrt/tools/**', 'zwrt/toolchain/**', 'zwrt/include/toolchain-build.mk') }}
+
+      - name: Configure ccache & refresh toolchain stamps
+        run: |
+          mkdir -p zwrt/.ccache
+          CCACHE_DIR="$PWD/zwrt/.ccache" ccache -M 2G
+          CCACHE_DIR="$PWD/zwrt/.ccache" ccache -z
+          if [ "${{ steps.cache-toolchain.outputs.cache-hit }}" = "true" ]; then
+            find zwrt/staging_dir/host/stamp zwrt/staging_dir/toolchain-*/stamp -type f -exec touch {} + 2>/dev/null || true
+          fi
+
+      - name: Prepare kernel tree and compile ONLY kmod-mtd-rw
+        run: |
+          set -e
+          cd zwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          CONFIG_PACKAGE_kmod-mtd-rw=y
+          EOF
+          make defconfig
+          grep -E '^CONFIG_PACKAGE_kmod-mtd-rw=' .config || { echo 'kmod-mtd-rw not enabled in .config'; exit 1; }
+          make download -j"$(nproc)" || true
+          (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
+          PKG_DIR="$(find package -type l -path '*/mtd-rw' | head -n1)"
+          if [ -z "$PKG_DIR" ]; then
+            echo 'ERROR: mtd-rw feed symlink not found';
+            find package -iname '*mtd-rw*';
+            exit 1;
+          fi
+          echo "Building only: make ${PKG_DIR}/compile"
+          make "${PKG_DIR}/compile" -j"$(nproc)" < /dev/null
+
+      - name: Collect and verify mtd-rw.ko
+        run: |
+          set -e
+          mkdir -p ../out
+          KO="$(find zwrt/build_dir -name 'mtd-rw.ko' -print -quit)"
+          if [ -z "$KO" ]; then
+            IPK="$(find zwrt/bin/targets/zte/zx279133/packages -name 'kmod-mtd-rw_*.ipk' -print -quit)"
+            [ -n "$IPK" ] || { echo 'ERROR: mtd-rw.ko and ipk both missing'; exit 1; }
+            mkdir -p /tmp/ipkx && cd /tmp/ipkx
+            ar x "$GITHUB_WORKSPACE/$IPK" data.tar.gz
+            tar -xzf data.tar.gz
+            KO="$(find /tmp/ipkx -name 'mtd-rw.ko' -print -quit)"
+          fi
+          [ -n "$KO" ] || { echo 'ERROR: cannot extract mtd-rw.ko'; exit 1; }
+          cp -v "$KO" ../out/mtd-rw.ko
+          sha256sum ../out/mtd-rw.ko
+          strings ../out/mtd-rw.ko | grep -F '7.3.10 SMP preempt mod_unload aarch64' \
+            || { echo 'ERROR: vermagic mismatch with device kernel'; exit 1; }
+          echo 'VERMAGIC_OK: 7.3.10 SMP preempt mod_unload aarch64'
+
+      - name: Upload mtd-rw.ko artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtd-rw-ko-g7615av5
+          path: out/mtd-rw.ko
+          retention-days: 30
