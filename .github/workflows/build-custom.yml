@@ -222,7 +222,7 @@ jobs:
           rm -f bin/targets/zte/zx279133/*g7615av5*squashfs* bin/targets/zte/zx279133/*g7615av5*.manifest
           make download -j"$(nproc)"
           (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
-          make -j"$(nproc)" < /dev/null
+          (make -j"$(nproc)" < /dev/null) || make -j1 V=s < /dev/null
 
           cp -v bin/targets/zte/zx279133/*g7615av5*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615av5-full-squashfs-sysupgrade.bin
           cp -v bin/targets/zte/zx279133/*g7615av5*.manifest ../release_assets/zwrt-g7615av5-full.manifest
