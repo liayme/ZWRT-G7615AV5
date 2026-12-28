@@ -85,7 +85,8 @@ jobs:
           echo "UPSTREAM_MSG=${COMMIT_MSG}" >> "$GITHUB_ENV"
           echo "Cloned vhu231/ZWRT-Mod@next (${SHORT_SHA}): ${COMMIT_MSG}"
           cd ..
-          bash toolkit/scripts/pin_apk_305.sh
+          # Pin apk to 3.0.5 inside the zwrt tree (CWD-independent; zwrt must be passed explicitly)
+          bash toolkit/scripts/pin_apk_305.sh zwrt
 
       - name: Restore dl/ source downloads
         id: cache-dl
