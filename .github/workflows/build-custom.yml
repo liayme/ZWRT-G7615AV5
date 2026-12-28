@@ -138,6 +138,7 @@ jobs:
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
+          # CONFIG_USE_APK is not set
           EOF
           make defconfig
           make download -j"$(nproc)"
