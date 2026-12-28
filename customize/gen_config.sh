@@ -126,6 +126,10 @@ EOF
   # ZWRT 平台核心能力：始终保留，FTTR / NPU / PON 都靠它们
   cat <<'EOF'
 # ---- ZWRT 平台核心（始终保留）----
+# 回退到 opkg：剔除上游 7.3.11 批次新增的 apk 3.0.10（Meson host 工具构建失败），
+# ZWRT 核心（FTTR / NPU / PON / IPTV）与全部内置包均不依赖 apk
+# CONFIG_USE_APK is not set
+# CONFIG_PACKAGE_apk-openssl is not set
 CONFIG_PACKAGE_kmod-mtd-rw=y
 CONFIG_PACKAGE_luci-app-zte-iptv=y
 CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y

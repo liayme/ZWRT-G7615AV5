@@ -8,7 +8,8 @@
 #
 # 说明：本文件基于你 liayme/ZWRT-G7615AV5 已验证成功的 workflow，
 #       唯一改动是 Stage 2 的 .config 由 customize/apps.conf 生成（见该步 "Generate .config"）。
-#       其余 CVE 补丁 / netfs 修复 / WinBox / feeds / OpenVPN 升级 / BootWeb / 编译 / 发布全部保留。
+#       其余 CVE 补丁 / netfs 修复 / WinBox / feeds / OpenVPN 升级 / 编译 / 发布全部保留。
+#       按定制要求：不应用 BootWeb 补丁、不打包 BootWeb 工具；使用 opkg，剔除上游 apk 3.0.10。
 # ============================================================================
 name: Build ZWRT G7615AV5 (Custom via apps.conf)
 
@@ -140,7 +141,6 @@ jobs:
           EOF
           make defconfig
           make download -j"$(nproc)"
-          bash ../toolkit/scripts/apply_bootweb_support.sh .
           if compgen -G "staging_dir/toolchain-*/bin/*-gcc" >/dev/null; then
             (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
           fi
@@ -220,7 +220,6 @@ jobs:
           make defconfig
           rm -f bin/targets/zte/zx279133/*g7615av5*squashfs* bin/targets/zte/zx279133/*g7615av5*.manifest
           make download -j"$(nproc)"
-          bash ../toolkit/scripts/apply_bootweb_support.sh --with-userland .
           (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
           make -j"$(nproc)" < /dev/null
 
@@ -261,9 +260,6 @@ jobs:
         run: |
           cp -v toolkit/tools/zteOnu.exe release_assets/zteOnu-v3-windows-amd64.exe
           cp -v toolkit/tools/mtd_flash_aarch64 release_assets/mtd_flash_aarch64
-          cp -v toolkit/tools/bootweb-g7615av5.uImage release_assets/bootweb-g7615av5.uImage
-          cp -v toolkit/tools/zx_bootweb_ctl release_assets/zx_bootweb_ctl
-          cp -v "toolkit/tools/ZTE-BootWeb刷机工具.exe" release_assets/ZTE-BootWeb-flasher-windows.exe
           cd release_assets
           sha256sum * > SHA256SUMS.txt
           ls -lh
@@ -291,7 +287,6 @@ jobs:
 
           ### 资产清单
           - \`zwrt-g7615av5-full-squashfs-sysupgrade.bin\` — **高大全定制版**（内置应用见本次 workflow 日志的 generated .config 清单）
-          - \`bootweb-g7615av5.uImage\` / \`zx_bootweb_ctl\` / \`ZTE-BootWeb-flasher-windows.exe\` — BootWeb 恢复台与刷机工具
           - \`zwrt-g7615av5-transit-initramfs.itb\` — 传统两阶段过渡内存镜像
           - \`zteOnu-v3-windows-amd64.exe\` / \`mtd_flash_aarch64\` / \`SHA256SUMS.txt\`
           EOF
