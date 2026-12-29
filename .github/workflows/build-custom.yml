@@ -26,6 +26,11 @@ on:
         required: false
         default: true
         type: boolean
+      all_kmods:
+        description: 'Build all kmod packages & publish custom kmod source to gh-pages (apk add kmod-mtd-rw etc.)'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -92,7 +97,9 @@ jobs:
         id: cache-dl
         uses: actions/cache/restore@v4
         with:
-          path: zwrt/dl
+          path: |
+            zwrt/dl
+            !zwrt/dl/go-mod-cache
           key: zwrt-dl-g7615av5-${{ hashFiles('toolkit/customize/apps.conf') }}
           restore-keys: |
             zwrt-dl-g7615av5-
@@ -210,24 +217,62 @@ jobs:
           chmod -R a+rX,go-w feeds/luci/applications/luci-app-openvpn-server
           ./scripts/feeds update -i luci
 
+          # ALL_KMODS 会把全部冷门外挂 kmod 一并选中编译，其中大量与 G7615AV5
+          # 无关且与 ZWRT 7.3 内核不兼容（pf-ring / fibocom-qmi-wwan / jool /
+          # netatop / dahdi-linux 等）。仅保留目标机需要的 mtd-rw 与 mdio-netlink，
+          # 主树 in-tree 标准内核模块（package/kernel/linux/modules/*.mk）不受影响。
+          if [ "${{ inputs.all_kmods }}" = "true" ]; then
+            for mk in $(grep -rl '^define KernelPackage/' feeds --include='Makefile'); do
+              d="$(dirname "$mk")"
+              case "$d" in
+                feeds/packages/kernel/mtd-rw|feeds/packages/kernel/mdio-netlink) ;;
+                *) echo "prune out-of-tree kmod: $d"; rm -rf "$d" ;;
+              esac
+            done
+            # 主树 package/kernel/ 下面向其他芯片/平台的独立外挂驱动也不兼容
+            # （Realtek r81xx / ath10k-ct / aic8800 等）。白名单保留目标机相关
+            # 及本固件已验证的目录（含 mac80211/mt76 Wi-Fi + zmesh 栈）。
+            for d in package/kernel/*/; do
+              d="${d%/}"
+              case "$d" in
+                package/kernel/linux|package/kernel/g7615-fttr|package/kernel/trelay|\
+                package/kernel/ubootenv-nvram|package/kernel/button-hotplug|\
+                package/kernel/gpio-button-hotplug|package/kernel/cryptodev-linux|\
+                package/kernel/nat46|package/kernel/mac80211|package/kernel/mt76) ;;
+                *) echo "prune incompatible in-tree kmod: $d"; rm -rf "$d" ;;
+              esac
+            done
+          fi
+
           ./scripts/feeds install -a
 
           # ---------- Generate .config from customize/apps.conf ----------
           # apps.conf is in toolkit/customize/apps.conf; gen_config.sh resolves it relative to itself.
           # Summary goes to stderr (visible in Actions log); .config goes to stdout.
           /usr/bin/bash ../toolkit/customize/gen_config.sh --print > .config
+          if [ "${{ inputs.all_kmods }}" = "true" ]; then
+            # ALL_KMODS 给所有 kmod-* 包加 default m：显式 =y 的核心 kmod 仍进镜像，
+            # 其余 kmod 编成独立 apk 并发布到自建 kmod 源（含 kmod-mtd-rw）。
+            echo 'CONFIG_ALL_KMODS=y' >> .config
+          fi
           echo "----- generated .config ($(grep -c '^CONFIG_PACKAGE_' .config) package lines) -----"
           grep '^CONFIG_PACKAGE_' .config
           echo "----------------------------------------------------------------"
 
           make defconfig
           rm -f bin/targets/zte/zx279133/*g7615av5*squashfs* bin/targets/zte/zx279133/*g7615av5*.manifest
+          # 清空可能残留的残缺 Go 模块缓存（*.mod / *.info / *.ziphash 均 <1KB）
+          rm -rf dl/go-mod-cache
           make download -j"$(nproc)"
           (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
           (make -j"$(nproc)" < /dev/null) || make -j1 V=s < /dev/null
 
           cp -v bin/targets/zte/zx279133/*g7615av5*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615av5-full-squashfs-sysupgrade.bin
           cp -v bin/targets/zte/zx279133/*g7615av5*.manifest ../release_assets/zwrt-g7615av5-full.manifest
+          if [ "${{ inputs.all_kmods }}" = "true" ]; then
+            tar -C bin/targets/zte/zx279133 -cf - packages | zstd -T0 -9 -o ../release_assets/zwrt-kmods-packages.tar.zst
+            echo "kmod source packed: $(du -h ../release_assets/zwrt-kmods-packages.tar.zst | cut -f1)"
+          fi
 
       # 按你的要求：不再编译 Lite 版（从光猫）。Full 与 Lite 是同一源码树的两条独立编译线，
       # 仅 .config 与 overlay(files-full vs files-lite) 不同；删除本步不影响 Full 镜像的任何字节，
@@ -239,7 +284,9 @@ jobs:
         if: ${{ always() && steps.cache-dl.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
-          path: zwrt/dl
+          path: |
+            zwrt/dl
+            !zwrt/dl/go-mod-cache
           key: ${{ steps.cache-dl.outputs.cache-primary-key }}
 
       - name: Save ccache compiler cache
@@ -275,8 +322,33 @@ jobs:
           path: release_assets/*
           retention-days: 30
 
+      # 自建 kmod 软件源 -> GitHub Pages（gh-pages 分支 / root）
+      # 路由器上 /etc/apk/repositories.d/customfeeds.list 写入：
+      #   https://liayme.github.io/ZWRT-G7615AV5/packages/packages.adb
+      - name: Stage kmod source for Pages
+        if: ${{ success() && inputs.all_kmods }}
+        run: |
+          set -euo pipefail
+          mkdir -p kmod-pages
+          rm -rf kmod-pages/packages
+          cp -a zwrt/bin/targets/zte/zx279133/packages kmod-pages/packages
+          echo "kmod packages: $(find kmod-pages/packages -name '*.apk' | wc -l) apk files"
+          # 用 sed 代替 head：set -o pipefail 下 head 提前关闭管道会触发 SIGPIPE 使步骤失败
+          find kmod-pages/packages -maxdepth 1 -type f | sed -n '1,20p'
+
+      - name: Publish kmod source to GitHub Pages
+        if: ${{ success() && inputs.all_kmods }}
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: kmod-pages
+          force_orphan: true
+          enable_jekyll: false
+          commit_message: "chore(kmod): publish kmod source @ ${UPSTREAM_SHA}"
+
       - name: Publish GitHub Release
-        if: ${{ inputs.publish_release != false }}
+        if: ${{ success() && inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -287,10 +359,12 @@ jobs:
 
           - **源码**：\`vhu231/ZWRT-Mod@next\` (\`${UPSTREAM_SHA}\`: ${UPSTREAM_MSG})
           - **构建模式**：高大全版（主光猫，应用由 \`customize/apps.conf\` 勾选生成，1 MiB SquashFS XZ）+ 过渡 \`initramfs.itb\`。按定制要求，本次**不生成 Lite 版（从光猫）**。
+          - **kmod 源**：\`CONFIG_ALL_KMODS=y\`，核心 kmod 仍内置，其余 kmod 以独立 apk 发布（含 \`kmod-mtd-rw\`，可用 \`apk add kmod-mtd-rw\` 安装）。
 
           ### 资产清单
           - \`zwrt-g7615av5-full-squashfs-sysupgrade.bin\` — **高大全定制版**（内置应用见本次 workflow 日志的 generated .config 清单）
           - \`zwrt-g7615av5-transit-initramfs.itb\` — 传统两阶段过渡内存镜像
+          - \`zwrt-kmods-packages.tar.zst\` — **自建 kmod 软件源**（解压得 \`packages/\`，含 \`packages.adb\` 与全部 \`kmod-*.apk\`）
           - \`zteOnu-v3-windows-amd64.exe\` / \`mtd_flash_aarch64\` / \`SHA256SUMS.txt\`
           EOF
           )

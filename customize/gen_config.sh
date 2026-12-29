@@ -128,7 +128,8 @@ EOF
 # ---- ZWRT 平台核心（始终保留）----
 # apk 由 workflow 的 scripts/pin_apk_305.sh 锁定为 3.0.5（iStore 依赖 apk，
 # 剔除上游 7.3.11 批次新增的 apk 3.0.10 Meson 版）
-CONFIG_PACKAGE_kmod-mtd-rw=y
+# kmod-mtd-rw 不再内置：ZWRT U-Boot 环境已部署完成；勾选 all_kmods 后该模块
+# 会以独立 apk 形式发布到自建 kmod 源，需要时 apk add kmod-mtd-rw 即可。
 CONFIG_PACKAGE_luci-app-zte-iptv=y
 CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
 CONFIG_PACKAGE_luci-app-prism=y
