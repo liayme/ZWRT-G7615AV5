@@ -266,6 +266,16 @@ jobs:
                 esac
               done
             done
+            # mt76 的 mt7925/mcu.c 依赖更新版 mac80211 backports 的
+            # IEEE80211_EML_CAP_EML_PADDING_DELAY 等宏，与当前 backports-6.18.67
+            # 不匹配；ALL_KMODS 会把所有 mt76 芯片驱动选为 m 并触发编译失败。
+            # 仅保留已验证的 kmod-mt76-core / kmod-mt76-connac，其余显式关闭。
+            for name in $(sed -n 's/^define KernelPackage\/\([^/[:space:]]*\)$/\1/p' package/kernel/mt76/Makefile); do
+              case "$name" in
+                mt76-default|mt76-core|mt76-connac) ;;
+                *) echo "# CONFIG_PACKAGE_kmod-${name} is not set" >> .config ;;
+              esac
+            done
           fi
           echo "----- generated .config ($(grep -c '^CONFIG_PACKAGE_' .config) package lines) -----"
           grep '^CONFIG_PACKAGE_' .config
