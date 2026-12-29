@@ -254,6 +254,18 @@ jobs:
             # ALL_KMODS 给所有 kmod-* 包加 default m：显式 =y 的核心 kmod 仍进镜像，
             # 其余 kmod 编成独立 apk 并发布到自建 kmod 源（含 kmod-mtd-rw）。
             echo 'CONFIG_ALL_KMODS=y' >> .config
+            # mac80211 backports 含 120+ 个无关无线芯片驱动，ALL_KMODS 会把它们
+            # 全选为 m 并触发与 7.3.11 内核不兼容的编译错误（ath9k/gpio.c 的
+            # gpio_chip.set 签名冲突等）。仅保留 cfg80211/mac80211 核心，其余
+            # 显式关闭；目标机 Wi-Fi 由 package/kernel/mt76 提供，不受影响。
+            for mk in package/kernel/mac80211/Makefile package/kernel/mac80211/*.mk; do
+              for name in $(sed -n 's/^define KernelPackage\/\([^/[:space:]]*\)$/\1/p' "$mk"); do
+                case "$name" in
+                  cfg80211|mac80211) ;;
+                  *) echo "# CONFIG_PACKAGE_kmod-${name} is not set" >> .config ;;
+                esac
+              done
+            done
           fi
           echo "----- generated .config ($(grep -c '^CONFIG_PACKAGE_' .config) package lines) -----"
           grep '^CONFIG_PACKAGE_' .config
