@@ -136,6 +136,20 @@ CONFIG_PACKAGE_luci-app-prism=y
 CONFIG_PACKAGE_luci-app-flowproxy=y
 CONFIG_PACKAGE_luci-app-fwupdate=y
 
+# ---- G7615AV5 Wi-Fi 驱动栈：显式内置，避免 ALL_KMODS 把它们降为 m ----
+# 前 8 个是内核模块；kmod-cfg80211 会把 iw / wireless-regdb 作为硬依赖拉进来，
+# 这里一并显式声明，保证刷机后 Wi-Fi 开箱即用，无需 apk 联网补包。
+CONFIG_PACKAGE_kmod-cfg80211=y
+CONFIG_PACKAGE_kmod-mac80211=y
+CONFIG_PACKAGE_kmod-mt76-core=y
+CONFIG_PACKAGE_kmod-mt76-connac=y
+CONFIG_PACKAGE_kmod-mt7915e=y
+CONFIG_PACKAGE_kmod-mt7916-firmware=y
+CONFIG_PACKAGE_kmod-hwmon-core=y
+CONFIG_PACKAGE_kmod-thermal=y
+CONFIG_PACKAGE_iw=y
+CONFIG_PACKAGE_wireless-regdb=y
+
 EOF
 
   # OpenVPN：上游默认内置，这里按勾选显式处理

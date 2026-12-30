@@ -262,7 +262,8 @@ jobs:
               for name in $(sed -n 's/^define KernelPackage\/\([^/[:space:]]*\)$/\1/p' "$mk"); do
                 case "$name" in
                   cfg80211|mac80211) ;;
-                  *) echo "# CONFIG_PACKAGE_kmod-${name} is not set" >> .config ;;
+                  *) grep -qx "CONFIG_PACKAGE_kmod-${name}=y" .config || \
+                     echo "# CONFIG_PACKAGE_kmod-${name} is not set" >> .config ;;
                 esac
               done
             done
@@ -273,7 +274,8 @@ jobs:
             for name in $(sed -n 's/^define KernelPackage\/\([^/[:space:]]*\)$/\1/p' package/kernel/mt76/Makefile); do
               case "$name" in
                 mt76-default|mt76-core|mt76-connac) ;;
-                *) echo "# CONFIG_PACKAGE_kmod-${name} is not set" >> .config ;;
+                *) grep -qx "CONFIG_PACKAGE_kmod-${name}=y" .config || \
+                   echo "# CONFIG_PACKAGE_kmod-${name} is not set" >> .config ;;
               esac
             done
           fi
@@ -282,11 +284,17 @@ jobs:
           echo "----------------------------------------------------------------"
 
           make defconfig
+          # Stage 1 与 Stage 2 共用同一源码树，内核 vermagic 会变化；若不清空旧
+          # packages/，旧 vermagic 的 kmod apk 会残留并被一并打包进自建 kmod 源，
+          # 导致真机 apk add 报 kernel vermagic 不匹配。
+          rm -rf bin/targets/zte/zx279133/packages
           rm -f bin/targets/zte/zx279133/*g7615av5*squashfs* bin/targets/zte/zx279133/*g7615av5*.manifest
           # 清空可能残留的残缺 Go 模块缓存（*.mod / *.info / *.ziphash 均 <1KB）
           rm -rf dl/go-mod-cache
           make download -j"$(nproc)"
           (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
+          # 内核编译完成后再清一次，确保最终 kmod 包只对应最终内核 vermagic
+          rm -rf bin/targets/zte/zx279133/packages
           (make -j"$(nproc)" < /dev/null) || make -j1 V=s < /dev/null
 
           cp -v bin/targets/zte/zx279133/*g7615av5*squashfs-sysupgrade.bin ../release_assets/zwrt-g7615av5-full-squashfs-sysupgrade.bin
