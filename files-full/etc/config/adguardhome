@@ -1,0 +1,16 @@
+# /etc/config/adguardhome
+# 注意：adguardhome 1.0.0-r1 的 /etc/init.d/adguardhome 用
+#   uci_validate_section 'adguardhome' 'adguardhome' 'config' ... 'enabled:bool:0'
+# 校验【具名段 config】；若写成匿名段 config adguardhome，则 enabled 取默认 0，
+# start_service 直接 return 1，LuCI 永远显示 Not running（即使已 enable + restart）。
+# 因此段名必须是 'config'，不能省略！
+# 同时：fxfall luci-app-adguardhome 只管理进程（enabled / config_file / work_dir / user / group /
+# jail_mount / gc / maxprocs / memlimit），没有旧版 dns_mode 等字段；
+# DNS 监听端口与上游全部由 /etc/adguardhome/adguardhome.yaml 决定。
+
+config adguardhome 'config'
+	option enabled '1'
+	option config_file '/etc/adguardhome/adguardhome.yaml'
+	option work_dir '/var/lib/adguardhome'
+	option user 'adguardhome'
+	option group 'adguardhome'

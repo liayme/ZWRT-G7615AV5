@@ -6,8 +6,8 @@
 # the same firmware as CI, straight from a fresh clone of this repo:
 #   1. installs the apt build dependencies (needs root or sudo; skipped once present)
 #   2. compiles as a NON-root user (OpenWrt refuses to build as root)
-#   3. clones / updates vhu231/ZWRT-Mod@next (fxfall/ZWRT plus our FTTR master/slave
-#      and other changes) in a Linux-filesystem build dir
+#   3. clones / updates vhu231/ZWRT-Mod@master (NNP architecture; fxfall/ZWRT plus
+#      our FTTR master/slave and other changes) in a Linux-filesystem build dir
 #   4. copies the images back into <this repo>/firmware/ with the canonical
 #      names the flashing scripts expect, and regenerates sha256sums
 #
@@ -15,7 +15,7 @@
 #   ZWRT_SRC=/path    build from an existing local ZWRT tree (rsync'ed into BUILD_DIR)
 #                     instead of cloning, e.g. ZWRT_SRC=/mnt/c/src/ZWRT-Mod
 #   ZWRT_REPO=url     source git URL       (default https://github.com/vhu231/ZWRT-Mod.git)
-#   ZWRT_BRANCH=name  source branch        (default next)
+#   ZWRT_BRANCH=name  source branch        (default master, NNP)
 #   BUILD_USER=name   non-root user to compile as when started as root (default: auto)
 #   BUILD_DIR=/path   build tree, must be on a Linux filesystem (default ~BUILD_USER/zwrt-build)
 #   JOBS=N            parallel make jobs   (default: nproc)
@@ -28,7 +28,7 @@ export LC_ALL="C.UTF-8"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ZWRT_REPO="${ZWRT_REPO:-https://github.com/vhu231/ZWRT-Mod.git}"
-ZWRT_BRANCH="${ZWRT_BRANCH:-next}"
+ZWRT_BRANCH="${ZWRT_BRANCH:-master}"
 ZWRT_SRC="${ZWRT_SRC:-}"
 WINBOX_REPO="${WINBOX_REPO:-https://github.com/LianZiZhou/luci-theme-winbox.git}"
 WINBOX_SRC="${WINBOX_SRC:-}"
