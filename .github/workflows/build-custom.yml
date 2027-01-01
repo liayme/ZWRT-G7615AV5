@@ -372,6 +372,15 @@ jobs:
           mkdir -p kmod-pages
           rm -rf kmod-pages/packages
           cp -a zwrt/bin/targets/zte/zx279133/packages kmod-pages/packages
+          # 保留 gh-pages 上已发布的 NNP kmod 源（nnp/ 子目录）：下面发布用的是
+          # force_orphan，会整枝重写 gh-pages；不预先把 nnp/ 收进 kmod-pages 就会把它清掉。
+          if git -C toolkit fetch --depth 1 origin gh-pages 2>/dev/null && \
+             git -C toolkit cat-file -e FETCH_HEAD:nnp/packages/packages.adb 2>/dev/null; then
+            git -C toolkit archive FETCH_HEAD nnp | tar -x -C kmod-pages
+            echo "preserved gh-pages nnp/: $(find kmod-pages/nnp/packages -name '*.apk' | wc -l) apk files"
+          else
+            echo "WARN: gh-pages has no nnp/ kmod source to preserve"
+          fi
           echo "kmod packages: $(find kmod-pages/packages -name '*.apk' | wc -l) apk files"
           # 用 sed 代替 head：set -o pipefail 下 head 提前关闭管道会触发 SIGPIPE 使步骤失败
           find kmod-pages/packages -maxdepth 1 -type f | sed -n '1,20p'

@@ -1,0 +1,51 @@
+# 手动 workflow：把 NNP release 里的 zwrt-kmods-packages-nnp.tar.zst 重新发布到
+# gh-pages 的 nnp/ 子目录（不动根目录的 ZFP kmod 源）。用于 main 构建误清 nnp/ 后恢复。
+name: Publish NNP kmod source to gh-pages/nnp
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'NNP release tag that contains zwrt-kmods-packages-nnp.tar.zst'
+        required: true
+        default: 'nnp-2027.01.01-custom-d81ffed434'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout toolkit
+        uses: actions/checkout@v4
+        with:
+          path: toolkit
+
+      - name: Fetch and verify NNP kmod source from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p stage
+          cd stage
+          gh release download "$TAG" --pattern 'zwrt-kmods-packages-nnp.tar.zst' --pattern 'SHA256SUMS.txt'
+          grep ' zwrt-kmods-packages-nnp.tar.zst$' SHA256SUMS.txt | sha256sum -c -
+          zstd -dc zwrt-kmods-packages-nnp.tar.zst | tar -xf -
+          rm -f SHA256SUMS.txt
+          test -f packages/packages.adb
+          echo "NNP kmod packages: $(find packages -name '*.apk' | wc -l) apk files"
+
+      - name: Publish to gh-pages/nnp (keep ZFP root)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: stage
+          destination_dir: nnp
+          keep_files: true
+          enable_jekyll: false
+          commit_message: "chore(kmod): restore NNP kmod source (nnp/) from ${{ inputs.tag }}"
