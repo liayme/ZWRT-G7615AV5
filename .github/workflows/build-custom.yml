@@ -10,6 +10,9 @@
 #       唯一改动是 Stage 2 的 .config 由 customize/apps.conf 生成（见该步 "Generate .config"）。
 #       其余 CVE 补丁 / netfs 修复 / WinBox / feeds / OpenVPN 升级 / 编译 / 发布全部保留。
 #       按定制要求：不应用 BootWeb 补丁、不打包 BootWeb 工具；apk 锁定 3.0.5（剔除上游 7.3.11 批次新增的 apk 3.0.10）。
+#       短期策略（2027-01-01）：ZFP 的 next 已冻结/删除，这里固定到末次提交
+#       5adc4086df9de586b1835f9f056aa054e6fc0a3a 保证 main 线可复现。
+#       NNP 架构另见 nnp 分支（不切换 main，不跨架构 OTA）。
 # ============================================================================
 name: Build ZWRT G7615AV5 (Custom via apps.conf)
 
@@ -80,15 +83,22 @@ jobs:
           done
           sudo apt-get install -y "${AVAIL[@]}"
 
-      - name: Clone vhu231/ZWRT-Mod (next)
+      - name: Clone vhu231/ZWRT-Mod (next pinned @ 5adc4086df)
+        env:
+          ZWRT_REPO: https://github.com/vhu231/ZWRT-Mod.git
+          ZWRT_PIN: 5adc4086df9de586b1835f9f056aa054e6fc0a3a
         run: |
-          git clone --depth 1 -b next https://github.com/vhu231/ZWRT-Mod.git zwrt
+          # 固定旧 next（ZFP）末次提交，避免上游分支变动/删除导致不可复现
+          git init zwrt
+          git -C zwrt remote add origin "$ZWRT_REPO"
+          git -C zwrt fetch --depth 1 origin "$ZWRT_PIN"
+          git -C zwrt checkout --detach FETCH_HEAD
           cd zwrt
           SHORT_SHA=$(git rev-parse --short=10 HEAD)
           COMMIT_MSG=$(git log -1 --pretty=%s)
           echo "UPSTREAM_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
           echo "UPSTREAM_MSG=${COMMIT_MSG}" >> "$GITHUB_ENV"
-          echo "Cloned vhu231/ZWRT-Mod@next (${SHORT_SHA}): ${COMMIT_MSG}"
+          echo "Cloned vhu231/ZWRT-Mod@next pinned ${SHORT_SHA}: ${COMMIT_MSG}"
           cd ..
           # Pin apk to 3.0.5 inside the zwrt tree (CWD-independent; zwrt must be passed explicitly)
           bash toolkit/scripts/pin_apk_305.sh zwrt
@@ -387,7 +397,7 @@ jobs:
           NOTES=$(cat <<EOF
           ## ZWRT for ZTE ZXHN G7615AV5 (${TAG})
 
-          - **源码**：\`vhu231/ZWRT-Mod@next\` (\`${UPSTREAM_SHA}\`: ${UPSTREAM_MSG})
+          - **源码**：\`vhu231/ZWRT-Mod@next\`（固定末次提交 \`5adc4086df\`，即 \`${UPSTREAM_SHA}\`: ${UPSTREAM_MSG}）
           - **构建模式**：高大全版（主光猫，应用由 \`customize/apps.conf\` 勾选生成，1 MiB SquashFS XZ）+ 过渡 \`initramfs.itb\`。按定制要求，本次**不生成 Lite 版（从光猫）**。
           - **kmod 源**：\`CONFIG_ALL_KMODS=y\`，核心 kmod 仍内置，其余 kmod 以独立 apk 发布（含 \`kmod-mtd-rw\`，可用 \`apk add kmod-mtd-rw\` 安装）。
 
