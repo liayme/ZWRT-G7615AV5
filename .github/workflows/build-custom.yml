@@ -172,7 +172,7 @@ jobs:
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
           EOF
-          RECURSIVE_DEP_IS_ERROR=1 make defconfig
+          make RECURSIVE_DEP_IS_ERROR=1 defconfig
           make download -j"$(nproc)"
           if compgen -G "staging_dir/toolchain-*/bin/*-gcc" >/dev/null; then
             (set +o pipefail; yes "" | make target/linux/compile -j"$(nproc)") || make target/linux/compile -j"$(nproc)" < /dev/null
@@ -313,7 +313,7 @@ jobs:
           grep '^CONFIG_PACKAGE_' .config
           echo "----------------------------------------------------------------"
 
-          RECURSIVE_DEP_IS_ERROR=1 make defconfig
+          make RECURSIVE_DEP_IS_ERROR=1 defconfig
           # Stage 1 与 Stage 2 共用同一源码树，内核 vermagic 会变化；若不清空旧
           # packages/，旧 vermagic 的 kmod apk 会残留并被一并打包进自建 kmod 源，
           # 导致真机 apk add 报 kernel vermagic 不匹配。
