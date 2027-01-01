@@ -9,8 +9,10 @@
 #   - 不生成 Lite（按定制要求），不应用 BootWeb 补丁、不打包 BootWeb 工具
 #   - NNP 已自带新版 busybox/dropbear/ppp/ethtool/openssl，不再执行旧 CVE 覆盖脚本
 #   - NNP 的 apk 由上游源码提供（3.0.10），不再执行 pin_apk_305.sh
-# 注意：NNP 与 ZFP 内核 vermagic 不同，不能互刷/跨架构 OTA；首次切换需 U-Boot TFTP
-#       引导 NNP initramfs -> ubiformat /dev/mtd7 -> sysupgrade -n。
+# 注意：NNP 与 ZFP 内核 vermagic 不同，不能互刷/跨架构 OTA；已刷 ZWRT U-Boot 的机器
+#       首次切换可直接进 WebUI 上传本 sysupgrade-nnp.bin + 勾选重置 rootfs_data 刷写
+#       （U-Boot 会重写 kernel + 重建 UBI rootfs/rootfs_data），无需 TTL/TFTP；
+#       TTL+initramfs 仅作进不去 WebUI 时的兜底。
 # ============================================================================
 name: Build ZWRT G7615AV5 NNP (Custom via apps.conf)
 
@@ -313,7 +315,9 @@ jobs:
           grep '^CONFIG_PACKAGE_' .config
           echo "----------------------------------------------------------------"
 
-          make RECURSIVE_DEP_IS_ERROR=1 defconfig
+          # 不用 RECURSIVE_DEP_IS_ERROR=1：Stage 2 追加的 third_party 等 feed 存在
+          # PACKAGE_qbittorrent 自选择告警，严格模式会直接报错退出；与 main 一致用普通 defconfig。
+          make defconfig
           # Stage 1 与 Stage 2 共用同一源码树，内核 vermagic 会变化；若不清空旧
           # packages/，旧 vermagic 的 kmod apk 会残留并被一并打包进自建 kmod 源，
           # 导致真机 apk add 报 kernel vermagic 不匹配。
@@ -422,7 +426,7 @@ jobs:
 
           - **源码**：\`vhu231/ZWRT-Mod@master\`（NNP 架构，固定提交 \`${UPSTREAM_FULL_SHA}\`，短 SHA \`${UPSTREAM_SHA}\`: ${UPSTREAM_MSG}）
           - **构建模式**：NNP 定制高大全版（主光猫，应用由 \`customize/apps.conf\` 勾选生成，1 MiB SquashFS XZ）+ 过渡 \`initramfs.itb\`。按定制要求，本次**不生成 Lite 版（从光猫）**。
-          - **架构切换**：这是 NNP 固件，与 main 分支的 ZFP 固件内核 vermagic 不同，**不能跨架构 sysupgrade/OTA**；首次切换请用 U-Boot TFTP 引导本 \`initramfs.itb\` → \`ubiformat /dev/mtd7\` → \`sysupgrade -n\`。
+          - **架构切换**：这是 NNP 固件，与 main 分支的 ZFP 固件内核 vermagic 不同，**不能跨架构 sysupgrade/OTA**（也不支持保留配置）。已刷 ZWRT U-Boot 的机器可在其 WebUI 直接上传本 \`sysupgrade-nnp.bin\`，勾选「同时重置用户配置」一键刷入（等价于重建 UBI + 不保留配置安装）；如无法进入 WebUI，再用 TTL+TFTP 引导 \`initramfs.itb\` → \`ubiformat /dev/mtd7\` → \`sysupgrade -n\` 兜底。
           - **kmod 源**：\`CONFIG_ALL_KMODS=y\`，核心 kmod 仍内置，其余 kmod 以独立 apk 发布到 gh-pages 的 \`nnp/\` 子目录（含 \`kmod-mtd-rw\`，可用 \`apk add kmod-mtd-rw\` 安装）：
             \`https://liayme.github.io/ZWRT-G7615AV5/nnp/packages/packages.adb\`
 
