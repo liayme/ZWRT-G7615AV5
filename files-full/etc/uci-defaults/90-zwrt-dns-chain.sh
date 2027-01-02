@@ -60,9 +60,34 @@ if [ -f /etc/init.d/adguardhome ]; then
     uci set adguardhome.config.group='adguardhome'
     uci commit adguardhome
   }
+  # ---- 阻断 AGH 1.0.3 的 private PTR 回环 ----
+  # AGH 启动时若 YAML 缺 use_private_ptr_resolvers 键（或值为 true），会回写/保留 true，
+  # 并自动从 /etc/resolv.conf（127.0.0.1=dnsmasq）取本地 PTR 解析器，形成
+  # AGH -> dnsmasq -> AGH 的 PTR 回环（PTR 查询打满，严重时 SSH 断连）。
+  # 固件 overlay 里已显式写 false；这里再做幂等兜底（返回 0 = 本次做了修改）。
+  AGH_YAML=$(uci -q get adguardhome.config.config_file 2>/dev/null)
+  [ -n "$AGH_YAML" ] || AGH_YAML=/etc/adguardhome/adguardhome.yaml
+  agh_force_ptr_off() {
+    [ -f "$AGH_YAML" ] || return 1
+    grep -qiE '^[[:space:]]*use_private_ptr_resolvers:[[:space:]]*"?false"?([[:space:]]*(#.*)?)?$' "$AGH_YAML" && return 1
+    if grep -qE '^[[:space:]]*use_private_ptr_resolvers:' "$AGH_YAML"; then
+      sed -i 's/^[[:space:]]*use_private_ptr_resolvers:.*/  use_private_ptr_resolvers: false/' "$AGH_YAML"
+    else
+      # 键缺失：在顶层 dns: 行后补一行（awk 避免不同 sed 对 a\ 语法差异）
+      awk '{ print } /^dns:[[:space:]]*$/ { print "  use_private_ptr_resolvers: false" }' "$AGH_YAML" > "$AGH_YAML.tmp" \
+        && mv "$AGH_YAML.tmp" "$AGH_YAML"
+    fi
+    return 0
+  }
+  agh_force_ptr_off || true
   # 不吞掉错误输出，便于 logread 定位启动失败原因
   /etc/init.d/adguardhome enable
   /etc/init.d/adguardhome restart
+  # 启动后 AGH 会尽快回写一次 YAML；稍等复核，若它又把键写成 true/删掉，再修正并重启
+  sleep 2
+  if agh_force_ptr_off; then
+    /etc/init.d/adguardhome restart
+  fi
   /etc/init.d/adguardhome running || echo "90-zwrt-dns-chain: adguardhome failed to start" >&2
 fi
 [ -f /etc/init.d/smartdns ] && {
