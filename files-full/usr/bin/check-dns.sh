@@ -64,8 +64,32 @@ AGH_CONF=$(uci get adguardhome.config.config_file 2>/dev/null)
 [ -n "$AGH_CONF" ] || AGH_CONF=/etc/adguardhome/adguardhome.yaml
 if [ -f "$AGH_CONF" ]; then
   grep -q '127.0.0.1:6053' "$AGH_CONF" && ok "AdGuardHome 上游=127.0.0.1:6053" || bad "AdGuardHome.yaml 上游未指向 127.0.0.1:6053"
-  # 只匹配非注释行，避免说明性注释误报 PTR 回环风险
-  grep -qE '^[[:space:]]*(use_private_ptr_resolvers|local_ptr_upstreams)' "$AGH_CONF" && warn "AdGuardHome.yaml 仍含 private_ptr 配置（有 PTR 回环风险，建议删）" || ok "AdGuardHome.yaml 无 private_ptr 回环配置"
+  # 值敏感检测（不再“出现键名就 WARN”）：
+  #   仅当 use_private_ptr_resolvers=true，或 local_ptr_upstreams 里写了 127.0.0.1/localhost
+  #   才算有 PTR 回环风险；显式 false + [] 是正确配置，应判 OK。
+  PTR_BAD=0
+  grep -qiE '^[[:space:]]*use_private_ptr_resolvers:[[:space:]]*"?true"?([[:space:]]*(#.*)?)?$' "$AGH_CONF" && PTR_BAD=1
+  LPTR_HIT=$(awk '
+    /^[[:space:]]*local_ptr_upstreams:/ {
+      rest = $0
+      sub(/^[[:space:]]*local_ptr_upstreams:[[:space:]]*/, "", rest)
+      if (rest ~ /127\.0\.0\.1|localhost/) { print rest; exit }
+      if (rest ~ /^[[:space:]]*$/) { inblk = 1; next }
+      inblk = 0; next
+    }
+    inblk {
+      if ($0 ~ /^[[:space:]]*-[[:space:]]*/) {
+        if ($0 ~ /127\.0\.0\.1|localhost/) { print $0; exit }
+        next
+      }
+      inblk = 0
+    }
+  ' "$AGH_CONF" 2>/dev/null)
+  if [ "$PTR_BAD" = "1" ] || [ -n "$LPTR_HIT" ]; then
+    warn "AdGuardHome.yaml 启用了 private PTR（use_private_ptr_resolvers=true 或 local_ptr_upstreams 含 127.0.0.1/localhost），有 PTR 回环风险"
+  else
+    ok "AdGuardHome.yaml 未启用 private PTR 回环配置"
+  fi
 else
   bad "找不到 AdGuardHome.yaml（$AGH_CONF）"
 fi
